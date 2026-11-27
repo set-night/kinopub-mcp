@@ -85,7 +85,7 @@ func (c *Client) call(ctx context.Context, method, path string, query, form url.
 		return err
 	}
 	if status == http.StatusUnauthorized {
-		return errors.New("KinoPub rejected the access token; run kinopub-mcp login again or replace KINOPUB_ACCESS_TOKEN")
+		return errors.New("KinoPub rejected the access token; run kinopub-mcp login again, import a new token with login --token, or replace KINOPUB_ACCESS_TOKEN")
 	}
 	if status < 200 || status >= 300 {
 		return fmt.Errorf("KinoPub API %s: HTTP %d", path, status)

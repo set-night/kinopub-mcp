@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/set-night/kinopub-mcp/internal/kinopub"
 	"github.com/set-night/kinopub-mcp/internal/server"
+	"golang.org/x/term"
 )
 
 func main() {
@@ -23,24 +25,30 @@ func main() {
 	}
 }
 
+const usage = "usage: kinopub-mcp [serve|login [--token]|check|--help]"
+
 func run(ctx context.Context, args []string) error {
 	command := "serve"
-	if len(args) == 1 {
+	if len(args) > 0 {
 		command = args[0]
 	}
-	if len(args) > 1 {
-		return errors.New("usage: kinopub-mcp [serve|login|--help]")
+	importToken := command == "login" && len(args) == 2 && args[1] == "--token"
+	if len(args) > 1 && !importToken {
+		return errors.New(usage)
 	}
-	if command == "-h" || command == "--help" {
-		fmt.Println("Usage: kinopub-mcp [serve|login]\n  serve  Start the local MCP server (stdio, default)\n  login  Authorize with a KinoPub device code")
+	switch command {
+	case "-h", "--help":
+		fmt.Println(usage + "\n  serve          Start the local MCP server (stdio, default)\n  login          Authorize with a KinoPub device code\n  login --token  Save an existing KinoPub API token\n  check          Check access to the account's history")
 		return nil
+	case "serve", "login", "check":
+	default:
+		return errors.New(usage)
 	}
-	if command == "serve" {
+
+	if command != "login" {
 		if token := strings.TrimSpace(os.Getenv("KINOPUB_ACCESS_TOKEN")); token != "" {
-			return serve(ctx, func(context.Context) (string, error) { return token, nil })
+			return runWithToken(ctx, command, func(context.Context) (string, error) { return token, nil })
 		}
-	} else if command != "login" {
-		return errors.New("usage: kinopub-mcp [serve|login|--help]")
 	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
@@ -50,18 +58,74 @@ func run(ctx context.Context, args []string) error {
 		Path:    filepath.Join(dir, "kinopub-mcp", "session.json"),
 		BaseURL: kinopub.BaseURL,
 	}
-	if command == "serve" {
-		return serve(ctx, store.Token)
+	if command != "login" {
+		return runWithToken(ctx, command, store.Token)
+	}
+
+	if importToken {
+		token, err := secretInput("Access token", "KINOPUB_ACCESS_TOKEN")
+		if err != nil {
+			return err
+		}
+		if err := store.ImportToken(ctx, token); err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "Токен сохранён. История просмотров доступна.")
+		return nil
 	}
 	clientID := strings.TrimSpace(os.Getenv("KINOPUB_CLIENT_ID"))
-	clientSecret := strings.TrimSpace(os.Getenv("KINOPUB_CLIENT_SECRET"))
-	if clientID == "" || clientSecret == "" {
-		return errors.New("set KINOPUB_CLIENT_ID and KINOPUB_CLIENT_SECRET before running login")
+	if clientID == "" {
+		if !term.IsTerminal(int(os.Stdin.Fd())) {
+			return errors.New("run login in a terminal or set KINOPUB_CLIENT_ID and KINOPUB_CLIENT_SECRET")
+		}
+		fmt.Fprintln(os.Stderr, "OAuth-данные клиента можно получить через support@kino.pub.")
+		fmt.Fprint(os.Stderr, "Client ID: ")
+		value, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil {
+			return errors.New("could not read client ID")
+		}
+		clientID = strings.TrimSpace(value)
+		if clientID == "" {
+			return errors.New("client ID is required")
+		}
+	}
+	clientSecret, err := secretInput("Client secret", "KINOPUB_CLIENT_SECRET")
+	if err != nil {
+		return err
 	}
 	return store.Login(ctx, clientID, clientSecret, os.Stderr)
 }
 
-func serve(ctx context.Context, token func(context.Context) (string, error)) error {
+func secretInput(prompt, envName string) (string, error) {
+	if value := strings.TrimSpace(os.Getenv(envName)); value != "" {
+		return value, nil
+	}
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return "", fmt.Errorf("run in a terminal or set %s", envName)
+	}
+	fmt.Fprintf(os.Stderr, "%s: ", prompt)
+	data, err := term.ReadPassword(fd)
+	fmt.Fprintln(os.Stderr)
+	value := strings.TrimSpace(string(data))
+	clear(data)
+	if err != nil {
+		return "", fmt.Errorf("could not read %s", prompt)
+	}
+	if value == "" {
+		return "", fmt.Errorf("%s is required", prompt)
+	}
+	return value, nil
+}
+
+func runWithToken(ctx context.Context, command string, token func(context.Context) (string, error)) error {
 	client := kinopub.NewClient(kinopub.BaseURL, token)
+	if command == "check" {
+		if err := client.CheckConnection(ctx); err != nil {
+			return err
+		}
+		fmt.Println("KinoPub подключён. История просмотров доступна.")
+		return nil
+	}
 	return server.New(client).Run(ctx, &mcp.StdioTransport{})
 }

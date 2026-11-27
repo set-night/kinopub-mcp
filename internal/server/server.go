@@ -29,6 +29,14 @@ type changeResult struct {
 
 func New(api *kinopub.Client) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "kinopub-mcp", Version: "0.1.0"}, nil)
+	readTool(s, "check_connection", "Check whether KinoPub accepts the saved login and the account history is accessible. If login is needed, direct the user to the local terminal.", func(ctx context.Context, _ emptyInput) (struct {
+		Connected bool `json:"connected"`
+	}, error) {
+		err := api.CheckConnection(ctx)
+		return struct {
+			Connected bool `json:"connected"`
+		}{Connected: err == nil}, err
+	})
 	readTool(s, "search_titles", "Search the KinoPub catalog by title and return canonical page links.", func(ctx context.Context, in struct {
 		Query string `json:"query" jsonschema:"Title to search for"`
 		kinopub.PageRequest

@@ -56,6 +56,11 @@ func (c *Client) History(ctx context.Context, page PageRequest) (HistoryPage, er
 	return out, nil
 }
 
+func (c *Client) CheckConnection(ctx context.Context) error {
+	_, err := c.History(ctx, PageRequest{Page: 1, PerPage: 1})
+	return err
+}
+
 type HistoryStatsRequest struct {
 	MaxPages int    `json:"max_pages,omitempty" jsonschema:"Maximum pages to scan, from 1 to 20 (default 5, 50 entries per page)"`
 	Since    string `json:"since,omitempty" jsonschema:"Inclusive lower bound for last_seen, as an RFC3339 timestamp"`

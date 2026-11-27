@@ -94,7 +94,7 @@ func TestKinoPubTools(t *testing.T) {
 	defer session.Close()
 
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 11 {
+	if err != nil || len(tools.Tools) != 12 {
 		t.Fatalf("list tools = %+v, %v", tools, err)
 	}
 	for _, tool := range tools.Tools {
@@ -112,6 +112,7 @@ func TestKinoPubTools(t *testing.T) {
 		args map[string]any
 		want []string
 	}{
+		{"check_connection", nil, []string{`"connected":true`}},
 		{"search_titles", map[string]any{"query": "Интерстеллар", "page": 2, "per_page": 3}, []string{link, "Интерстеллар"}},
 		{"get_title", map[string]any{"item": "https://kino.pub/item/view/123/?from=search"}, []string{link, "Кристофер Нолан", `"imdb_rating":8.7`, `"kinopoisk":"258687"`}},
 		{"get_watch_history", nil, []string{link, `"counter":2`, `"time":300`, `"last_seen":1700000100`}},

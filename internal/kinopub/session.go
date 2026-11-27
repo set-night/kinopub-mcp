@@ -21,10 +21,10 @@ type SessionStore struct {
 }
 
 type session struct {
-	ClientID     string    `json:"client_id"`
-	ClientSecret string    `json:"client_secret"`
+	ClientID     string    `json:"client_id,omitempty"`
+	ClientSecret string    `json:"client_secret,omitempty"`
 	AccessToken  string    `json:"access_token"`
-	RefreshToken string    `json:"refresh_token"`
+	RefreshToken string    `json:"refresh_token,omitempty"`
 	ExpiresAt    time.Time `json:"expires_at"`
 }
 
@@ -97,6 +97,23 @@ func (s *SessionStore) Login(ctx context.Context, clientID, clientSecret string,
 	}
 }
 
+// ImportToken verifies access before replacing any existing session.
+func (s *SessionStore) ImportToken(ctx context.Context, token string) error {
+	if token == "" {
+		return errors.New("KinoPub access token is required")
+	}
+	client := NewClient(s.BaseURL, func(context.Context) (string, error) { return token, nil })
+	if err := client.CheckConnection(ctx); err != nil {
+		return err
+	}
+	unlock, err := s.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.save(session{AccessToken: token})
+}
+
 func (s *SessionStore) Token(ctx context.Context) (string, error) {
 	state, err := s.load()
 	if err != nil {
@@ -137,7 +154,7 @@ func (s *SessionStore) Token(ctx context.Context) (string, error) {
 }
 
 func (s session) valid() bool {
-	return s.AccessToken != "" && time.Until(s.ExpiresAt) > 30*time.Second
+	return s.AccessToken != "" && (s.ExpiresAt.IsZero() || time.Until(s.ExpiresAt) > 30*time.Second)
 }
 
 func (s *session) update(out oauthResponse) error {
@@ -154,15 +171,25 @@ func (s *SessionStore) load() (session, error) {
 	var state session
 	data, err := os.ReadFile(s.Path)
 	if errors.Is(err, os.ErrNotExist) {
-		return state, errors.New("KinoPub session is missing; run kinopub-mcp login or set KINOPUB_ACCESS_TOKEN")
+		return state, errors.New("KinoPub session is missing; run kinopub-mcp login or kinopub-mcp login --token in your terminal")
 	}
 	if err != nil {
 		return state, fmt.Errorf("read KinoPub session: %w", err)
 	}
-	if json.Unmarshal(data, &state) != nil || state.ClientID == "" || state.ClientSecret == "" || state.RefreshToken == "" {
+	if json.Unmarshal(data, &state) != nil || !state.usable() {
 		return session{}, errors.New("invalid KinoPub session; run kinopub-mcp login again")
 	}
 	return state, nil
+}
+
+func (s session) usable() bool {
+	if s.AccessToken == "" {
+		return false
+	}
+	if s.ExpiresAt.IsZero() {
+		return s.ClientID == "" && s.ClientSecret == "" && s.RefreshToken == ""
+	}
+	return s.ClientID != "" && s.ClientSecret != "" && s.RefreshToken != ""
 }
 
 func (s *SessionStore) lock(ctx context.Context) (func(), error) {

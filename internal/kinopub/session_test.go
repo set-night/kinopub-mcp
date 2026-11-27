@@ -123,3 +123,31 @@ func TestAPIRequestDoesNotFollowRedirect(t *testing.T) {
 		t.Errorf("unsafe redirect handling: followed=%t error=%v", followed.Load(), err)
 	}
 }
+
+func TestImportTokenChecksHistoryBeforeReplacingSession(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/history" || q.Get("page") != "1" || q.Get("perpage") != "1" {
+			t.Error("expected the first history page with one entry")
+		}
+		if q.Get("access_token") != "working-token" {
+			http.Error(w, "invalid token", http.StatusUnauthorized)
+			return
+		}
+		io.WriteString(w, `{"history":[],"pagination":{"current":1,"total":0,"perpage":1}}`)
+	}))
+	defer api.Close()
+
+	ctx := t.Context()
+	store := SessionStore{Path: filepath.Join(t.TempDir(), "config", "session.json"), BaseURL: api.URL}
+	if err := store.ImportToken(ctx, "working-token"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ImportToken(ctx, "expired-token"); err == nil || !strings.Contains(err.Error(), "rejected") {
+		t.Fatalf("expected the expired token to be rejected, got %v", err)
+	}
+	token, err := store.Token(ctx)
+	if err != nil || token != "working-token" {
+		t.Fatalf("the failed login replaced the saved token: %v", err)
+	}
+}

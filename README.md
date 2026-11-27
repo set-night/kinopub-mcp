@@ -24,21 +24,17 @@ go build -o kinopub-mcp .
 
 ### Вход в KinoPub
 
-Получите свои OAuth `client_id` и `client_secret` по инструкции [KinoPub API](https://kinoapi.com/authentication.html). Передайте их через переменные окружения и запустите вход.
+Для входа по коду устройства нужны OAuth `client_id` и `client_secret`. Их выдаёт `support@kino.pub` по инструкции [KinoPub API](https://kinoapi.com/authentication.html).
 
 ```sh
-printf 'Client ID: '
-read -r KINOPUB_CLIENT_ID
-printf 'Client secret: '
-read -rs KINOPUB_CLIENT_SECRET
-printf '\n'
-KINOPUB_CLIENT_ID="$KINOPUB_CLIENT_ID" KINOPUB_CLIENT_SECRET="$KINOPUB_CLIENT_SECRET" ./kinopub-mcp login
-unset KINOPUB_CLIENT_ID KINOPUB_CLIENT_SECRET
+./kinopub-mcp login
 ```
 
-Откройте адрес из терминала и подтвердите код устройства. Сервер сохраняет сессию в каталоге конфигурации пользователя (на Linux обычно `~/.config/kinopub-mcp/session.json`) и обновляет токены автоматически. Файл содержит OAuth-данные и токены.
+Введите данные в терминале и подтвердите код по ссылке, которую выведет команда. Терминал скрывает `client_secret` при вводе. Сессия сохраняется в каталоге пользователя (на Linux обычно `~/.config/kinopub-mcp/session.json`) и обновляется автоматически.
 
-Если у вас уже есть access token, передайте `KINOPUB_ACCESS_TOKEN` в окружение процесса MCP. В Codex добавьте `env_vars = ["KINOPUB_ACCESS_TOKEN"]` в секцию `[mcp_servers.kinopub]` файла `config.toml`. Такой токен имеет приоритет перед сохранённой сессией и требует ручной замены по истечении срока действия.
+Если у вас уже есть API-токен KinoPub, используйте `./kinopub-mcp login --token`. Команда проверит доступ к истории и сохранит токен локально. После истечения срока действия нужно импортировать новый. Для автоматизации можно передать OAuth-данные через `KINOPUB_CLIENT_ID` и `KINOPUB_CLIENT_SECRET`, а готовый токен через `KINOPUB_ACCESS_TOKEN`.
+
+Проверить доступ к истории можно командой `./kinopub-mcp check` или инструментом MCP `check_connection`.
 
 ### Подключение
 
