@@ -24,17 +24,25 @@ go build -o kinopub-mcp .
 
 ### Вход в KinoPub
 
-Для входа по коду устройства нужны OAuth `client_id` и `client_secret`. Их выдаёт `support@kino.pub` по инструкции [KinoPub API](https://kinoapi.com/authentication.html).
+Для входа понадобится Chrome или Chromium. Запустите:
 
 ```sh
 ./kinopub-mcp login
 ```
 
-Введите данные в терминале и подтвердите код по ссылке, которую выведет команда. Терминал скрывает `client_secret` при вводе. Сессия сохраняется в каталоге пользователя (на Linux обычно `~/.config/kinopub-mcp/session.json`) и обновляется автоматически.
+В открывшемся окне войдите на kino.watch своим логином и паролем и подтвердите 2FA, если сайт попросит. MCP проверит доступ к истории и сохранит сессию локально. OAuth-данные для этого способа не требуются. Если браузер установлен в нестандартном месте, передайте путь к нему через `KINOPUB_BROWSER`.
 
-Если у вас уже есть API-токен KinoPub, используйте `./kinopub-mcp login --token`. Команда проверит доступ к истории и сохранит токен локально. После истечения срока действия нужно импортировать новый. Для автоматизации можно передать OAuth-данные через `KINOPUB_CLIENT_ID` и `KINOPUB_CLIENT_SECRET`, а готовый токен через `KINOPUB_ACCESS_TOKEN`.
+Сессия хранится в каталоге пользователя (на Linux обычно `~/.config/kinopub-mcp/session.json`). Если сайт завершит сессию, запустите `login` снова. Проверить доступ можно командой `./kinopub-mcp check` или инструментом MCP `check_connection`.
 
-Проверить доступ к истории можно командой `./kinopub-mcp check` или инструментом MCP `check_connection`.
+<details>
+<summary>Вход без браузера</summary>
+
+- `./kinopub-mcp login --oauth` — вход по коду устройства со своими `client_id` и `client_secret`. Подробности в [документации KinoPub API](https://kinoapi.com/authentication.html).
+- `./kinopub-mcp login --token` — проверить и сохранить готовый API-токен.
+
+Для автоматизации можно передать OAuth-данные через `KINOPUB_CLIENT_ID` и `KINOPUB_CLIENT_SECRET`, а готовый токен через `KINOPUB_ACCESS_TOKEN`.
+
+</details>
 
 ### Подключение
 

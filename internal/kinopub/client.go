@@ -16,19 +16,38 @@ import (
 
 const (
 	BaseURL         = "https://api.service-kp.com"
+	SiteURL         = "https://kino.watch"
 	maxResponseSize = 16 << 20
 )
 
+type authorization struct {
+	token   string
+	browser bool
+}
+
 type Client struct {
 	baseURL string
+	siteURL string
 	http    *http.Client
-	token   func(context.Context) (string, error)
+	auth    func(context.Context) (authorization, error)
 }
 
 func NewClient(baseURL string, token func(context.Context) (string, error)) *Client {
+	client := newClient(baseURL)
+	if token != nil {
+		client.auth = func(ctx context.Context) (authorization, error) {
+			value, err := token(ctx)
+			return authorization{token: value}, err
+		}
+	}
+	return client
+}
+
+func newClient(baseURL string) *Client {
 	jar, _ := cookiejar.New(nil)
 	return &Client{
 		baseURL: baseURL,
+		siteURL: SiteURL,
 		http: &http.Client{
 			Timeout: 25 * time.Second,
 			Jar:     jar,
@@ -36,12 +55,11 @@ func NewClient(baseURL string, token func(context.Context) (string, error)) *Cli
 				return http.ErrUseLastResponse
 			},
 		},
-		token: token,
 	}
 }
 
-func (c *Client) request(ctx context.Context, method, path string, query, form url.Values) ([]byte, int, error) {
-	endpoint := c.baseURL + path
+func (c *Client) request(ctx context.Context, method, baseURL, path string, query, form url.Values, browserToken string) ([]byte, int, error) {
+	endpoint := baseURL + path
 	if len(query) > 0 {
 		endpoint += "?" + query.Encode()
 	}
@@ -51,6 +69,12 @@ func (c *Client) request(ctx context.Context, method, path string, query, form u
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Cache-Control", "no-store")
+	if browserToken != "" {
+		if err := (&http.Cookie{Name: "token", Value: browserToken}).Valid(); err != nil {
+			return nil, 0, errors.New("invalid KinoPub browser session; run kinopub-mcp login again")
+		}
+		req.AddCookie(&http.Cookie{Name: "token", Value: browserToken})
+	}
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
@@ -72,20 +96,28 @@ func (c *Client) request(ctx context.Context, method, path string, query, form u
 }
 
 func (c *Client) call(ctx context.Context, method, path string, query, form url.Values, out any) error {
-	token, err := c.token(ctx)
+	auth, err := c.auth(ctx)
 	if err != nil {
 		return err
 	}
-	if query == nil {
-		query = make(url.Values)
+	baseURL, prefix, browserToken := c.baseURL, "/v1/", ""
+	if auth.browser {
+		baseURL, prefix, browserToken = c.siteURL, "/api/v1/", auth.token
+	} else {
+		if query == nil {
+			query = make(url.Values)
+		}
+		query.Set("access_token", auth.token)
 	}
-	query.Set("access_token", token)
-	body, status, err := c.request(ctx, method, "/v1/"+path, query, form)
+	body, status, err := c.request(ctx, method, baseURL, prefix+path, query, form, browserToken)
 	if err != nil {
 		return err
 	}
 	if status == http.StatusUnauthorized {
-		return errors.New("KinoPub rejected the access token; run kinopub-mcp login again, import a new token with login --token, or replace KINOPUB_ACCESS_TOKEN")
+		if auth.browser {
+			return errors.New("KinoPub browser session expired; run kinopub-mcp login again")
+		}
+		return errors.New("KinoPub rejected the access token; run kinopub-mcp login --oauth, import a new token with login --token, or replace KINOPUB_ACCESS_TOKEN")
 	}
 	if status < 200 || status >= 300 {
 		return fmt.Errorf("KinoPub API %s: HTTP %d", path, status)

@@ -18,12 +18,14 @@ import (
 type SessionStore struct {
 	Path    string
 	BaseURL string
+	siteURL string // Override in tests.
 }
 
 type session struct {
 	ClientID     string    `json:"client_id,omitempty"`
 	ClientSecret string    `json:"client_secret,omitempty"`
-	AccessToken  string    `json:"access_token"`
+	AccessToken  string    `json:"access_token,omitempty"`
+	BrowserToken string    `json:"browser_token,omitempty"`
 	RefreshToken string    `json:"refresh_token,omitempty"`
 	ExpiresAt    time.Time `json:"expires_at"`
 }
@@ -114,27 +116,37 @@ func (s *SessionStore) ImportToken(ctx context.Context, token string) error {
 	return s.save(session{AccessToken: token})
 }
 
-func (s *SessionStore) Token(ctx context.Context) (string, error) {
+// Client loads the current session for each request so the MCP server can keep running across logins.
+func (s *SessionStore) Client() *Client {
+	client := newClient(s.BaseURL)
+	if s.siteURL != "" {
+		client.siteURL = s.siteURL
+	}
+	client.auth = s.authorization
+	return client
+}
+
+func (s *SessionStore) authorization(ctx context.Context) (authorization, error) {
 	state, err := s.load()
 	if err != nil {
-		return "", err
+		return authorization{}, err
 	}
-	if state.valid() {
-		return state.AccessToken, nil
+	if auth := state.active(); auth.token != "" {
+		return auth, nil
 	}
 
 	// Multiple MCP processes can share a login. Only one may rotate the refresh token.
 	unlock, err := s.lock(ctx)
 	if err != nil {
-		return "", err
+		return authorization{}, err
 	}
 	defer unlock()
 	state, err = s.load()
 	if err != nil {
-		return "", err
+		return authorization{}, err
 	}
-	if state.valid() {
-		return state.AccessToken, nil
+	if auth := state.active(); auth.token != "" {
+		return auth, nil
 	}
 
 	client := NewClient(s.BaseURL, nil)
@@ -142,15 +154,25 @@ func (s *SessionStore) Token(ctx context.Context) (string, error) {
 		"grant_type": {"refresh_token"}, "refresh_token": {state.RefreshToken},
 	})
 	if err != nil {
-		return "", fmt.Errorf("KinoPub token refresh failed; if the session expired, run kinopub-mcp login: %w", err)
+		return authorization{}, fmt.Errorf("KinoPub token refresh failed; if the session expired, run kinopub-mcp login: %w", err)
 	}
 	if err := state.update(tokens); err != nil {
-		return "", err
+		return authorization{}, err
 	}
 	if err := s.save(state); err != nil {
-		return "", err
+		return authorization{}, err
 	}
-	return state.AccessToken, nil
+	return authorization{token: state.AccessToken}, nil
+}
+
+func (s session) active() authorization {
+	if s.BrowserToken != "" {
+		return authorization{token: s.BrowserToken, browser: true}
+	}
+	if s.valid() {
+		return authorization{token: s.AccessToken}
+	}
+	return authorization{}
 }
 
 func (s session) valid() bool {
@@ -183,6 +205,9 @@ func (s *SessionStore) load() (session, error) {
 }
 
 func (s session) usable() bool {
+	if s.BrowserToken != "" {
+		return s.AccessToken == "" && s.ExpiresAt.IsZero() && s.ClientID == "" && s.ClientSecret == "" && s.RefreshToken == ""
+	}
 	if s.AccessToken == "" {
 		return false
 	}
@@ -234,7 +259,7 @@ func (c *Client) oauth(ctx context.Context, state session, path string, query ur
 	var out oauthResponse
 	query.Set("client_id", state.ClientID)
 	query.Set("client_secret", state.ClientSecret)
-	body, status, err := c.request(ctx, http.MethodPost, "/oauth2/"+path, query, nil)
+	body, status, err := c.request(ctx, http.MethodPost, c.baseURL, "/oauth2/"+path, query, nil, "")
 	if err != nil {
 		return out, err
 	}

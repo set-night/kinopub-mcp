@@ -74,7 +74,7 @@ func TestDeviceLoginAndConcurrentRefresh(t *testing.T) {
 	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("invalid session permissions: %v", info.Mode().Perm())
 	}
-	if token, err := store.Token(ctx); token != "first-access" || err != nil {
+	if token, err := store.authorization(ctx); token.token != "first-access" || err != nil {
 		t.Fatalf("could not read saved token: %v", err)
 	}
 
@@ -91,7 +91,7 @@ func TestDeviceLoginAndConcurrentRefresh(t *testing.T) {
 	for range 6 {
 		group.Go(func() {
 			other := SessionStore{Path: path, BaseURL: api.URL}
-			if token, err := other.Token(ctx); token != "next-access" || err != nil {
+			if token, err := other.authorization(ctx); token.token != "next-access" || err != nil {
 				t.Errorf("could not read refreshed token: %v", err)
 			}
 		})
@@ -146,8 +146,8 @@ func TestImportTokenChecksHistoryBeforeReplacingSession(t *testing.T) {
 	if err := store.ImportToken(ctx, "expired-token"); err == nil || !strings.Contains(err.Error(), "rejected") {
 		t.Fatalf("expected the expired token to be rejected, got %v", err)
 	}
-	token, err := store.Token(ctx)
-	if err != nil || token != "working-token" {
+	token, err := store.authorization(ctx)
+	if err != nil || token.token != "working-token" {
 		t.Fatalf("the failed login replaced the saved token: %v", err)
 	}
 }

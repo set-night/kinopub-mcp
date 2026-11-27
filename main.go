@@ -25,7 +25,7 @@ func main() {
 	}
 }
 
-const usage = "usage: kinopub-mcp [serve|login [--token]|check|--help]"
+const usage = "usage: kinopub-mcp [serve|login [--oauth|--token]|check|--help]"
 
 func run(ctx context.Context, args []string) error {
 	command := "serve"
@@ -33,12 +33,13 @@ func run(ctx context.Context, args []string) error {
 		command = args[0]
 	}
 	importToken := command == "login" && len(args) == 2 && args[1] == "--token"
-	if len(args) > 1 && !importToken {
+	oauth := command == "login" && len(args) == 2 && args[1] == "--oauth"
+	if len(args) > 1 && !importToken && !oauth {
 		return errors.New(usage)
 	}
 	switch command {
 	case "-h", "--help":
-		fmt.Println(usage + "\n  serve          Start the local MCP server (stdio, default)\n  login          Authorize with a KinoPub device code\n  login --token  Save an existing KinoPub API token\n  check          Check access to the account's history")
+		fmt.Println(usage + "\n  serve          Start the local MCP server (stdio, default)\n  login          Sign in on kino.watch in a browser\n  login --oauth  Authorize with a KinoPub device code\n  login --token  Save an existing KinoPub API token\n  check          Check access to the account's history")
 		return nil
 	case "serve", "login", "check":
 	default:
@@ -47,7 +48,7 @@ func run(ctx context.Context, args []string) error {
 
 	if command != "login" {
 		if token := strings.TrimSpace(os.Getenv("KINOPUB_ACCESS_TOKEN")); token != "" {
-			return runWithToken(ctx, command, func(context.Context) (string, error) { return token, nil })
+			return runClient(ctx, command, kinopub.NewClient(kinopub.BaseURL, func(context.Context) (string, error) { return token, nil }))
 		}
 	}
 	dir, err := os.UserConfigDir()
@@ -59,7 +60,7 @@ func run(ctx context.Context, args []string) error {
 		BaseURL: kinopub.BaseURL,
 	}
 	if command != "login" {
-		return runWithToken(ctx, command, store.Token)
+		return runClient(ctx, command, store.Client())
 	}
 
 	if importToken {
@@ -72,6 +73,9 @@ func run(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintln(os.Stderr, "Токен сохранён. История просмотров доступна.")
 		return nil
+	}
+	if !oauth {
+		return store.LoginBrowser(ctx, strings.TrimSpace(os.Getenv("KINOPUB_BROWSER")), os.Stderr)
 	}
 	clientID := strings.TrimSpace(os.Getenv("KINOPUB_CLIENT_ID"))
 	if clientID == "" {
@@ -118,8 +122,7 @@ func secretInput(prompt, envName string) (string, error) {
 	return value, nil
 }
 
-func runWithToken(ctx context.Context, command string, token func(context.Context) (string, error)) error {
-	client := kinopub.NewClient(kinopub.BaseURL, token)
+func runClient(ctx context.Context, command string, client *kinopub.Client) error {
 	if command == "check" {
 		if err := client.CheckConnection(ctx); err != nil {
 			return err
